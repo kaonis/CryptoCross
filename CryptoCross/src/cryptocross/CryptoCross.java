@@ -58,8 +58,6 @@ public class CryptoCross extends JFrame implements ActionListener {
     private Integer int_maxAllowedWords;
     /** Target/goal number of points to be attained by the player */
     private Integer int_goalPoints;
-    /** Points accumulated for the current word being formed */
-    private Integer int_currentWordPoints;
     /** List of letters in the current word being formed */
     private ArrayList<Letter> currentWord;
 
@@ -87,13 +85,7 @@ public class CryptoCross extends JFrame implements ActionListener {
     /** Number of swap letter actions used */
     private Integer int_UsedSwapLetter;
     
-    // Swap letters mode tracking
-    /** Flag indicating if swap letters mode is active */
-    private Boolean tf_swapMode = false;
-    /** First letter selected for swapping */
-    private Letter swapLetter1 = null;
-    /** Second letter selected for swapping */
-    private Letter swapLetter2 = null;
+    private TileClicks tileClicks;
 
     private Container contentPane;
     //JPanels
@@ -218,8 +210,6 @@ public class CryptoCross extends JFrame implements ActionListener {
     }
 
     private void initializeGameValues() {
-        int_currentWordPoints = 0;
-
         if (gameBoard.getBoardLength() == 5) {
             int_maxAllowedWords = 4;
             int_goalPoints = 200;
@@ -357,6 +347,10 @@ public class CryptoCross extends JFrame implements ActionListener {
 
         leftPanel = new JPanel(new BorderLayout());
 
+        lb2_wordPoints = new JLabel("0");
+        lb_foundAword = new JLabel("");
+        tileClicks = new TileClicks(gameBoard, currentWord, wordSelectionService,
+                lb2_wordPoints, lb_foundAword, this::onSwapCompleted, this::refreshBoard);
         setupGameBoard(); //Prints the game board
 
         leftPanel.add(boardPanel, BorderLayout.NORTH);
@@ -401,10 +395,8 @@ public class CryptoCross extends JFrame implements ActionListener {
         lb1_totalPoints = new JLabel("Συνολική Βαθμολογία:");
         lb2_totalPoints = new JLabel(Integer.toString(player.getPlayerScore()));
         lb1_wordPoints = new JLabel("Βαθμολογία Λέξης:");
-        lb2_wordPoints = new JLabel(Integer.toString(int_currentWordPoints));
         lb1_wordsFound = new JLabel("Λέξεις που βρέθηκαν:");
         lb2_wordsFound = new JLabel(player.getCompletedWordsNum() + "/" + int_maxAllowedWords);
-        lb_foundAword = new JLabel("");
         lb_strictModeIndicator = new JLabel("");
         boolean strictSelectionEnabled = strictSelectionPreferenceService.loadStrictSelectionMode();
         cb_strictSelectionMode = new JCheckBox(messages.getString("label.strict.selection.mode"));
@@ -616,8 +608,7 @@ public class CryptoCross extends JFrame implements ActionListener {
                     Logger.getLogger(CryptoCross.class.getName()).log(Level.SEVERE, null, ex);
                 }
 
-                Color tempColor = ar_letters[i][j].getColor();
-                btnArray_letter[i][j].setBackground(tempColor);
+                btnArray_letter[i][j].setBackground(ar_letters[i][j].getColor());
                 if (btnArray_letter[i][j].getIcon() == null) {
                     btnArray_letter[i][j].setText(str_letterBtnTxt);
                 }
@@ -625,72 +616,7 @@ public class CryptoCross extends JFrame implements ActionListener {
                 btnArray_letter[i][j].setBorder(BorderFactory.createEmptyBorder());
                 btnArray_letter[i][j].setPreferredSize(new Dimension(48, 48));
 
-                Letter tempLetter = ar_letters[i][j];
-
-                if (currentWord.size() > 0) {
-                    Integer tempXpos = currentWord.get(currentWord.size() - 1).getXcoord();
-                    Integer tempYpos = currentWord.get(currentWord.size() - 1).getYcoord();
-                }
-
-                btnArray_letter[i][j].addActionListener(new ActionListener() {
-                    public void actionPerformed(ActionEvent e) {
-                        if (tf_swapMode) {
-                            // Swap letters mode
-                            if (swapLetter1 == null) {
-                                // First letter selected
-                                swapLetter1 = tempLetter;
-                                ((JButton) e.getSource()).setBackground(Color.CYAN);
-                                lb_foundAword.setText(messages.getString("status.swap.select.second"));
-                            } else if (swapLetter2 == null && tempLetter != swapLetter1) {
-                                // Second letter selected
-                                swapLetter2 = tempLetter;
-                                
-                                // Perform the swap
-                                gameBoard.swapLetters(swapLetter1, swapLetter2);
-                                
-                                // Update counters
-                                int_UsedSwapLetter++;
-                                checkHelps();
-
-                                applyHelpMutationStateReset();
-                                // Refresh the board
-                                refreshBoard();
-                                lb_foundAword.setText(messages.getString("status.swap.completed"));
-                            } else if (tempLetter == swapLetter1) {
-                                // Cancel swap mode if clicking the same letter
-                                tf_swapMode = false;
-                                swapLetter1 = null;
-                                swapLetter2 = null;
-                                refreshBoard();
-                                lb_foundAword.setText(messages.getString("status.swap.cancelled"));
-                            }
-                        } else if (((JButton) e.getSource()).getBackground().equals(Color.YELLOW)) {
-                            // Deselect letter
-                            if (!wordSelectionService.canDeselect(currentWord, tempLetter)) {
-                                lb_foundAword.setText(messages.getString("status.select.strict.deselect.last"));
-                                return;
-                            }
-                            ((JButton) e.getSource()).setBackground(tempColor);
-                            currentWord.remove(tempLetter);
-                            
-                            // Update word points
-                            int_currentWordPoints = calculateWordPoints(currentWord);
-                            lb2_wordPoints.setText(Integer.toString(int_currentWordPoints));
-                        } else {
-                            // Select letter
-                            if (!wordSelectionService.canSelectNext(currentWord, tempLetter)) {
-                                lb_foundAword.setText(messages.getString("status.select.neighbor"));
-                                return;
-                            }
-                            ((JButton) e.getSource()).setBackground(Color.YELLOW);
-                            currentWord.add(tempLetter);
-                            
-                            // Update word points
-                            int_currentWordPoints = calculateWordPoints(currentWord);
-                            lb2_wordPoints.setText(Integer.toString(int_currentWordPoints));
-                        }
-                    }
-                });
+                tileClicks.bind(btnArray_letter[i][j], i, j);
                 boardPanel.add(btnArray_letter[i][j]);
             }
         }
@@ -1093,21 +1019,95 @@ public class CryptoCross extends JFrame implements ActionListener {
 
         } else if (e.getSource() == btn_swapLetters) {
             if (int_TotalSwapLetter - int_UsedSwapLetter > 0) {
-                // Enable swap mode - user needs to select two letters
-                tf_swapMode = true;
-                swapLetter1 = null;
-                swapLetter2 = null;
+                tileClicks.setSwapMode(true);
                 lb_foundAword.setText(messages.getString("status.swap.select.two"));
             }
         }
     }
 
-    private int calculateWordPoints(ArrayList<Letter> word) {
-        int points = 0;
-        for (Letter letter : word) {
-            points += letter.getPoints();
+    private void onSwapCompleted() {
+        int_UsedSwapLetter++;
+        checkHelps();
+        applyHelpMutationStateReset();
+    }
+
+    /** Board interactions are independent of the top-level window and dialogs. */
+    static final class TileClicks {
+        private final Board board;
+        private final ArrayList<Letter> currentWord;
+        private final WordSelectionService selection;
+        private final JLabel points;
+        private final JLabel status;
+        private final Runnable onSwapCompleted;
+        private final Runnable refreshBoard;
+        private boolean swapMode;
+        private Letter firstSwapLetter;
+
+        TileClicks(Board board, ArrayList<Letter> currentWord, WordSelectionService selection,
+                JLabel points, JLabel status, Runnable onSwapCompleted, Runnable refreshBoard) {
+            this.board = board;
+            this.currentWord = currentWord;
+            this.selection = selection;
+            this.points = points;
+            this.status = status;
+            this.onSwapCompleted = onSwapCompleted;
+            this.refreshBoard = refreshBoard;
         }
-        return points;
+
+        void setSwapMode(boolean enabled) {
+            swapMode = enabled;
+            firstSwapLetter = null;
+        }
+
+        void bind(JButton button, int row, int column) {
+            // Buttons stay in place while help actions move or replace letters.
+            button.addActionListener(event -> {
+                Letter letter = board.getBoardArray()[row][column];
+                if (swapMode) {
+                    swap(button, letter);
+                } else {
+                    toggleSelection(button, letter);
+                }
+            });
+        }
+
+        private void swap(JButton button, Letter letter) {
+            if (firstSwapLetter == null) {
+                firstSwapLetter = letter;
+                button.setBackground(Color.CYAN);
+                status.setText(messages.getString("status.swap.select.second"));
+                return;
+            }
+
+            if (letter == firstSwapLetter) {
+                setSwapMode(false);
+                status.setText(messages.getString("status.swap.cancelled"));
+            } else {
+                board.swapLetters(firstSwapLetter, letter);
+                onSwapCompleted.run();
+                status.setText(messages.getString("status.swap.completed"));
+            }
+            refreshBoard.run();
+        }
+
+        private void toggleSelection(JButton button, Letter letter) {
+            if (Color.YELLOW.equals(button.getBackground())) {
+                if (!selection.canDeselect(currentWord, letter)) {
+                    status.setText(messages.getString("status.select.strict.deselect.last"));
+                    return;
+                }
+                button.setBackground(letter.getColor());
+                currentWord.remove(letter);
+            } else {
+                if (!selection.canSelectNext(currentWord, letter)) {
+                    status.setText(messages.getString("status.select.neighbor"));
+                    return;
+                }
+                button.setBackground(Color.YELLOW);
+                currentWord.add(letter);
+            }
+            points.setText(Integer.toString(currentWord.stream().mapToInt(Letter::getPoints).sum()));
+        }
     }
 
     void setStrictSelectionMode(boolean strictSelectionMode) {
@@ -1124,12 +1124,9 @@ public class CryptoCross extends JFrame implements ActionListener {
 
     private void applyHelpMutationStateReset() {
         HelpActionStateService.HelpActionState state =
-                helpActionStateService.onBoardMutation(player.getPlayerScore(), tf_swapMode, currentWord);
-        tf_swapMode = state.isSwapMode();
-        swapLetter1 = null;
-        swapLetter2 = null;
-        int_currentWordPoints = state.getCurrentWordPoints();
-        lb2_wordPoints.setText(Integer.toString(int_currentWordPoints));
+                helpActionStateService.onBoardMutation(player.getPlayerScore(), tileClicks.swapMode, currentWord);
+        tileClicks.setSwapMode(state.isSwapMode());
+        lb2_wordPoints.setText(Integer.toString(state.getCurrentWordPoints()));
     }
     
     private void clearCurrentWord() {
@@ -1140,7 +1137,6 @@ public class CryptoCross extends JFrame implements ActionListener {
             btnArray_letter[x][y].setBackground(letter.getColor());
         }
         currentWord.clear();
-        int_currentWordPoints = 0;
         lb2_wordPoints.setText("0");
     }
     
